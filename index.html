@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Scan Studio</title>
+<meta name="claude:search" content="Scan Studio is a phone tool for capturing photo sets for 3D scanning. You choose what you are scanning, record a video or take photos, and it picks sharp, evenly spaced stills, lets you mark colours to split or mask, and saves a scan job for photogrammetry or Gaussian splat processing. Dark single-column app with step tabs. Also called a photogrammetry capture app or 3D scanner.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#121417;--panel:#1b1e23;--line:#2c3038;--ink:#e6e8ec;--dim:#8d94a1;--acc:#ff6a13;--ok:#7fe0a0;--warn:#e0507a}
+*{box-sizing:border-box}
+html,body{margin:0;min-height:100%;background:var(--bg);color:var(--ink);font:15px/1.4 Archivo,system-ui,sans-serif;-webkit-text-size-adjust:100%}
+header.top{position:sticky;top:0;z-index:5;background:#16181c;border-bottom:1px solid var(--line)}
+header.top .bar{display:flex;align-items:center;gap:10px;padding:10px 14px 6px;max-width:860px;margin:0 auto}
+h1{margin:0;font-size:17px;font-weight:800}h1 b{color:var(--acc)}.sp{flex:1}#count{color:var(--dim);font-size:13px}
+nav{display:flex;gap:4px;padding:0 10px 8px;max-width:860px;margin:0 auto;overflow-x:auto}
+nav button{flex:1;white-space:nowrap;padding:8px 6px;font-size:13px}
+main{max-width:860px;margin:0 auto;padding:12px 14px 80px}
+section{display:none}section.on{display:block}
+h2{font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim);margin:18px 0 8px}
+input,select,button{font:inherit;color:var(--ink);background:#23272e;border:1px solid var(--line);border-radius:8px;padding:9px 10px;min-height:42px}
+button{cursor:pointer}button.on{border-color:var(--acc);color:var(--acc)}button.pri{background:var(--acc);border-color:var(--acc);color:#111;font-weight:800}
+button:disabled{opacity:.45}
+label.f{display:block;margin:10px 0;color:var(--dim);font-size:13px}label.f input,label.f select{display:block;width:100%;margin-top:4px;font-size:15px}
+.opts{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px}
+.opts button{text-align:left;padding:10px 12px}.opts button small{display:block;color:var(--dim);font-size:12px;margin-top:2px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:10px 0}
+.hint{color:var(--dim);font-size:13px;margin:6px 0}.warn{color:var(--warn)}.ok{color:var(--ok)}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px;margin:10px 0}
+ul.tips{margin:6px 0 0;padding-left:18px;color:var(--dim);font-size:13px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="bar"><h1><b>SaSS</b> Scan Studio</h1><div class="sp"></div><span id="count">0 stills</span></div>
+  <nav id="nav"><button data-tab="setup" class="on">1 Set up</button><button data-tab="capture">2 Capture</button><button data-tab="stills">3 Stills</button><button data-tab="colours">4 Colours</button><button data-tab="send">5 Send</button></nav>
+</header>
+<main>
+
+<section id="t-setup" class="on">
+  <label class="f">Scan name<input id="name" placeholder="e.g. Plaster maquette" autocomplete="off"></label>
+  <h2>What are you scanning</h2><div class="opts" id="subject"></div>
+  <h2>Where</h2><div class="opts" id="setting"></div>
+  <h2>How it is captured</h2><div class="opts" id="motion"></div>
+  <h2>What to make</h2><div class="opts" id="output"></div>
+  <h2>Density</h2><div class="opts" id="density"></div>
+  <label class="f">Scale marker size, mm (0 = none)<input id="scaleMm" type="number" min="0" step="1" inputmode="decimal" value="0"></label>
+  <p class="hint">Put a printed square of known size in the scene and enter its edge length. The model then arrives in Rhino at true size.</p>
+  <div class="card"><b id="planHead"></b><ul class="tips" id="tips"></ul></div>
+  <div class="row"><button class="pri" data-go="capture">Next: capture</button></div>
+</section>
+
+<section id="t-capture">
+<style>
+.modes{display:flex;gap:6px}.modes button{flex:1}
+#stage{position:relative;background:#000;border-radius:10px;overflow:hidden;aspect-ratio:3/4;max-height:62vh;margin:10px auto;display:none}
+#stage video{width:100%;height:100%;object-fit:contain;display:block}
+#hud{position:absolute;left:8px;right:8px;top:8px;display:flex;justify-content:space-between;gap:8px;font-size:12px;pointer-events:none}
+#hud span{background:#000a;padding:4px 8px;border-radius:6px}
+#meter{position:absolute;left:0;right:0;bottom:0;height:6px;background:#fff2}#meter i{display:block;height:100%;width:0;background:var(--acc)}
+#ring{position:absolute;right:8px;bottom:14px;width:84px;height:84px;pointer-events:none}
+#flash{position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none;transition:opacity .25s}
+.big{display:flex;gap:8px}.big button{flex:1;min-height:54px;font-weight:800}
+progress{width:100%;height:10px;accent-color:var(--acc)}
+</style>
+  <div class="modes"><button data-mode="live">Live camera</button><button data-mode="import" class="on">Video or photos</button></div>
+  <div id="m-live">
+    <p class="hint" id="liveNote"></p>
+    <div id="stage"><video id="cam" playsinline muted></video><div id="hud"><span id="hudKind">—</span><span id="hudN">0</span></div><canvas id="ring" width="168" height="168"></canvas><div id="meter"><i></i></div><div id="flash"></div></div>
+    <div class="big"><button id="liveGo" class="pri">Start camera</button><button id="shutter" disabled>Take still</button></div>
+    <div class="row"><button id="trigAuto" class="on">Auto stills</button><button id="trigMan">Manual only</button><span class="hint" id="sensNote"></span></div>
+  </div>
+  <div id="m-import">
+    <p class="hint">Record a slow, steady video, or take a set of photos. From a video, the app keeps a sharp still each time the picture has moved far enough for this preset, and skips blurred frames.</p>
+    <div class="big"><button id="pickVideo" class="pri">Record or choose a video</button><button id="pickPhotos">Take or choose photos</button></div>
+    <input type="file" id="fVideo" accept="video/*" capture="environment" hidden>
+    <input type="file" id="fPhotos" accept="image/*" multiple hidden>
+    <div class="row"><button id="pickVideoLib">Choose a video from the library</button></div>
+    <input type="file" id="fVideoLib" accept="video/*" hidden>
+  </div>
+  <div class="card" id="work" hidden><b id="workHead"></b><progress id="workBar" max="1" value="0"></progress><p class="hint" id="workNote"></p></div>
+  <p class="hint" id="capInfo"></p>
+  <div class="row"><button data-go="stills">Next: review stills</button></div>
+</section>
+
+<section id="t-stills">
+<style>
+#grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(92px,1fr));gap:6px}
+#grid figure{margin:0;position:relative;border-radius:6px;overflow:hidden;border:2px solid transparent;aspect-ratio:1;background:#000}
+#grid img{width:100%;height:100%;object-fit:cover;display:block}
+#grid figure.off{opacity:.3}#grid figure.blur{border-color:var(--warn)}
+#grid figcaption{position:absolute;left:3px;bottom:3px;font-size:10px;background:#000a;padding:1px 4px;border-radius:4px}
+</style>
+  <div class="card"><b id="kindHead"></b><p class="hint" id="kindWhy"></p>
+    <div class="row"><span class="hint">Use as:</span><button data-kind="orbit">Around the object</button><button data-kind="turntable">Turntable</button><button data-kind="space">Space</button></div></div>
+  <p class="hint" id="stillInfo"></p>
+  <div class="row"><button id="dropBlur">Leave out blurred</button><button id="dropOff">Remove left-out</button><button id="clearAll">Clear all</button></div>
+  <p class="hint">Tap a still to leave it out or bring it back. A red frame marks a still that is blurred next to its neighbours.</p>
+  <div id="grid"></div>
+  <div class="row"><button data-go="colours">Next: colours</button></div>
+</section>
+
+<section id="t-colours">
+<style>
+#pickWrap{position:relative;background:#000;border-radius:10px;overflow:hidden;margin:10px 0;touch-action:manipulation}
+#pick,#mask{display:block;width:100%}#mask{position:absolute;inset:0;height:100%;pointer-events:none;opacity:.75}
+.key{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px;margin:8px 0}.key.on{border-color:var(--acc)}
+.key .row{margin:6px 0}.key input[type=text]{flex:1;min-width:120px}.key input[type=range]{flex:1;padding:0;min-height:30px}
+.sw{width:30px;height:30px;border-radius:6px;border:1px solid #fff5;padding:0;min-height:0}
+</style>
+  <p class="hint">Mark colours to treat on their own: a part to split off as its own mesh (a green cloth, a painted band), or a background to mask out (a backdrop, a turntable). Choose a key, then tap that colour on the still. Tap several spots to cover light and shadow.</p>
+  <div class="row"><button id="prevStill">‹</button><span id="pickLabel" class="hint">No stills yet</span><button id="nextStill">›</button><div class="sp"></div><button id="maskToggle" class="on">Show match</button></div>
+  <div id="pickWrap"><canvas id="pick"></canvas><canvas id="mask"></canvas></div>
+  <div id="keys"></div>
+  <div class="row"><button id="addPart">Add a part colour</button><button id="addBack">Add a background colour</button></div>
+  <div class="row"><button data-go="send">Next: send</button></div>
+</section>
+
+<section id="t-send">
+  <div class="card" id="summary"></div>
+  <div class="row"><button id="saveJob" class="pri">Save scan job</button></div>
+  <p class="hint" id="sendInfo"></p>
+  <p class="hint">The scan job is a zip with the stills and a job file (what was scanned, what to make, the density and the colour keys). Processing runs on the computer: the camera solve, then the mesh, the splat, or both.</p>
+</section>
+</main>
+<script type="module" src="app.js"></script>
+</body>
+</html>
