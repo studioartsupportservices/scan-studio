@@ -2,7 +2,7 @@
 // Loaded only when the View step is opened, so capturing stays light.
 import * as THREE from './lib/three.module.min.js';
 import { OrbitControls } from './lib/OrbitControls.js';
-import { parsePly, bounds, depthOrder } from './ply.js';
+import { parseModel, bounds, depthOrder } from './ply.js';
 
 const SPLAT_VS = `
 attribute float size; attribute float alpha; varying vec4 vCol; uniform float uScale; uniform float uMax;
@@ -64,7 +64,7 @@ export function createViewer(canvas) {
     layers,
     // file: a File or Blob with a name. Returns the layer: { id, name, kind, count, faces, object }
     async add(file) {
-      const data = parsePly(await file.arrayBuffer()), object = build(data);
+      const data = parseModel(file.name, await file.arrayBuffer()), object = build(data);
       const L = { id: Math.random().toString(36).slice(2), name: file.name || 'model.ply', kind: data.kind, count: data.count, faces: data.faces, bytes: file.size, data, object, bounds: bounds(data.positions, data.kind === 'splat' ? 0.94 : 0.98) };
       // a mesh and a splat of the same scan sit on top of each other: show the newest of the solid kinds, keep the rest a tap away
       if (L.kind !== 'points') for (const o of layers) if (o.kind !== 'points') o.object.visible = false;

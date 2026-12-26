@@ -4,7 +4,7 @@
 //   - reading the kind of capture: camera goes round the object, object turns in front of a still camera, or a space
 //   - colour keys: named colours picked before or after the scan, used to mask photos and to pre-split the result
 //   - presets, the scan job file, and a zip writer
-export const VERSION = '0.4.0';
+export const VERSION = '0.5.0';
 export const FORMAT = 'sass-scan/1';
 
 // ---------- presets -------------------------------------------------------------------------------------------------
@@ -33,6 +33,14 @@ export const DENSITY = {
 export const MOTIONS = {
   auto: 'Work it out from the capture', orbit: 'I move around the object', turntable: 'The object turns, the camera stays still', space: 'I scan a space (room, facade, site)',
 };
+// the files the mesh is delivered as; the splat and the point cloud are always .ply
+export const MESH_FILES = {
+  ply: { name: 'PLY', hint: 'colour on every vertex; opens in Rhino and in View' },
+  obj: { name: 'OBJ with vertex colours', hint: 'v x y z r g b, the way the Vertex Colour Baker writes it' },
+  stl: { name: 'STL', hint: 'shape only, for 3D printing' },
+  glb: { name: 'GLB', hint: 'one file with its colours; phones, web, Blender' },
+};
+export const meshFiles = list => { const out = Object.keys(MESH_FILES).filter(k => (list || []).includes(k)); return out.length ? out : ['ply']; };
 export const OUTPUTS = { mesh: 'Photogrammetry mesh', splat: 'Gaussian splat', both: 'Both, from one camera solve' };
 
 export function plan(o) {
@@ -189,7 +197,8 @@ export function job(o) {
     project: o.project || null, name: o.name,
     capture: { subject: o.setup.subject, setting: o.setup.setting, motion: o.setup.motion, detected: o.detected || null, mode: o.mode, device: o.device || null,
       scale: o.setup.scaleMm > 0 ? { kind: 'marker', sizeMm: +o.setup.scaleMm, note: 'Edge length of the printed square marker in the scene.' } : null },
-    output: { make: o.setup.output, density: o.setup.density, longEdge: p.edge, mesh: DENSITY[o.setup.density].mesh, splats: DENSITY[o.setup.density].splats, steps: DENSITY[o.setup.density].steps, units: 'mm' },
+    output: { make: o.setup.output, density: o.setup.density, longEdge: p.edge, mesh: DENSITY[o.setup.density].mesh, splats: DENSITY[o.setup.density].splats, steps: DENSITY[o.setup.density].steps, units: 'mm',
+      files: o.setup.output === 'splat' ? [] : meshFiles(o.setup.files) },
     keys: (o.keys || []).filter(k => k.picks.length).map(k => ({ name: k.name, role: k.role, spread: k.spread, colours: k.picks.map(q => hex(q.rgb)) })),
     // a still camera and a turning object need the background masked out before the camera solve
     masks: { needed: (o.detected?.kind || o.setup.motion) === 'turntable', background: (o.keys || []).filter(k => k.role === 'background' && k.picks.length).map(k => k.name),

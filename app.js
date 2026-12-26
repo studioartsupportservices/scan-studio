@@ -12,12 +12,12 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 const once = (t, ev, ms = 8000) => new Promise((res, rej) => { const to = setTimeout(() => { t.removeEventListener(ev, ok); rej(new Error(ev + ' timed out')); }, ms); const ok = e => { clearTimeout(to); res(e); }; t.addEventListener(ev, ok, { once: true }); });
 
 const app = connect({ id: 'scan', name: 'Scan Studio', version: C.VERSION, persists: true,
-  accepts: ['mp4', 'mov', 'webm', 'jpg', 'jpeg', 'png', 'ply'], produces: ['pack'],
+  accepts: ['mp4', 'mov', 'webm', 'jpg', 'jpeg', 'png', 'ply', 'obj'], produces: ['pack'],
   functions: [{ id: 'stills', name: 'Pick stills from a video', in: ['video'], out: ['pack'] }, { id: 'job', name: 'Make a scan job', in: ['images'], out: ['pack'] }] });
 const inClaude = !!window.claude || window.parent !== window;
 
 // ---------- state ---------------------------------------------------------------------------------------------------
-const DEF = { name: '', subject: 'small', setting: 'indoor', motion: 'auto', output: 'both', density: 'standard', scaleMm: 0 };
+const DEF = { name: '', subject: 'small', setting: 'indoor', motion: 'auto', output: 'both', density: 'standard', scaleMm: 0, files: ['ply'] };
 const S = { setup: { ...DEF }, keys: [], detected: null, kindUser: null, tab: 'setup', mode: 'import', trigger: 'auto', activeKey: -1, pickAt: 0, showMask: true };
 let stills = [];   // { id, blob, thumb, w, h, t, source, sharp, pose, off }
 const LS = 'scan-studio:state';
@@ -64,6 +64,10 @@ function options(id, map, key, sub) {
 }
 function renderSetup() {
   options('subject', C.SUBJECTS, 'subject', 'hint'); options('setting', C.SETTINGS, 'setting'); options('motion', C.MOTIONS, 'motion'); options('output', C.OUTPUTS, 'output');
+  // mesh files: any number of them, at least one
+  $('#filesBox').hidden = S.setup.output === 'splat'; const chosen = C.meshFiles(S.setup.files);
+  $('#files').replaceChildren(...Object.entries(C.MESH_FILES).map(([k, v]) => { const b = el('button', { type: 'button', ariaPressed: String(chosen.includes(k)) }, [v.name, el('small', {}, [v.hint])]); b.classList.toggle('on', chosen.includes(k));
+    b.onclick = () => { const now = chosen.includes(k) ? chosen.filter(x => x !== k) : [...chosen, k]; S.setup.files = C.meshFiles(now); persist(); renderSetup(); }; return b; }));
   options('density', Object.fromEntries(Object.entries(C.DENSITY).map(([k, v]) => [k, { name: v.name, hint: `stills up to ${v.edge} px` }])), 'density', 'hint');
   const p = plan(); $('#planHead').textContent = `Aim for ${p.min} to ${p.max} stills, one every ${Math.round(p.step * 100)} % of the frame${p.deg ? ` or ${p.deg}° of turn` : ''}.`;
   $('#tips').replaceChildren(...p.tips.map(t => el('li', {}, [t])));
@@ -99,7 +103,7 @@ const capInfo = (t, cls = '') => { const e = $('#capInfo'); e.textContent = t; e
 $('#pickVideo').onclick = () => $('#fVideo').click(); $('#pickVideoLib').onclick = () => $('#fVideoLib').click(); $('#pickPhotos').onclick = () => $('#fPhotos').click();
 for (const id of ['fVideo', 'fVideoLib']) $('#' + id).onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) importVideo(f); };
 $('#fPhotos').onchange = e => { const fs = [...e.target.files]; e.target.value = ''; if (fs.length) importPhotos(fs); };
-app.onReceive(part => { const f = part.file; if (!f) return; if (/\.ply$/i.test(f.name)) { go('view'); openModels([f]); return; } go('capture'); setMode('import'); if (/^video\//.test(f.type) || /\.(mp4|mov|webm|m4v)$/i.test(f.name)) importVideo(f); else importPhotos([f]); });
+app.onReceive(part => { const f = part.file; if (!f) return; if (/\.(ply|obj)$/i.test(f.name)) { go('view'); openModels([f]); return; } go('capture'); setMode('import'); if (/^video\//.test(f.type) || /\.(mp4|mov|webm|m4v)$/i.test(f.name)) importVideo(f); else importPhotos([f]); });
 let busy = false;
 async function seek(v, t) { if (Math.abs(v.currentTime - t) < 1e-4) return; const p = once(v, 'seeked', 6000); v.currentTime = t; await p; }
 
@@ -245,7 +249,7 @@ function renderSend() {
   if (!busy) { ready = []; renderReady(); } $('#saveJob').textContent = inClaude ? 'Save scan job' : 'Pack scan';
   const live = stills.filter(s => !s.off), size = live.reduce((n, s) => n + s.blob.size, 0), p = plan(), keys = S.keys.filter(k => k.picks.length), d = C.DENSITY[S.setup.density];
   const rows = [['Scan', S.setup.name || 'Unnamed scan'], ['Subject', `${C.SUBJECTS[S.setup.subject].name}, ${C.SETTINGS[S.setup.setting].name.toLowerCase()}`], ['Capture', KIND[kind()]],
-    ['Stills', `${live.length} (${kb(size)}), up to ${p.edge} px`], ['Make', `${C.OUTPUTS[S.setup.output]}, ${d.name.toLowerCase()} density`], ['Colour keys', keys.length ? keys.map(k => `${k.name} (${k.role === 'background' ? 'mask out' : 'split off'})`).join(', ') : 'none'],
+    ['Stills', `${live.length} (${kb(size)}), up to ${p.edge} px`], ['Make', `${C.OUTPUTS[S.setup.output]}, ${d.name.toLowerCase()} density`], ...(S.setup.output === 'splat' ? [] : [['Mesh files', C.meshFiles(S.setup.files).map(k => C.MESH_FILES[k].name).join(', ')]]), ['Colour keys', keys.length ? keys.map(k => `${k.name} (${k.role === 'background' ? 'mask out' : 'split off'})`).join(', ') : 'none'],
     ['Masks', keys.some(k => k.role === 'background') ? 'written for every still from the background colour' : kind() === 'turntable' ? 'none: a turntable scan needs a background colour' : 'none'],
     ['Scale', S.setup.scaleMm > 0 ? `marker ${S.setup.scaleMm} mm` : 'none: the model will need scaling in Rhino']];
   $('#summary').replaceChildren(el('table', {}, rows.map(([a, b]) => el('tr', {}, [el('td', { style: 'color:var(--dim);padding:3px 14px 3px 0;vertical-align:top' }, [a]), el('td', {}, [b])]))));

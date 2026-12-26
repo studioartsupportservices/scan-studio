@@ -71,6 +71,21 @@ export function parsePly(buf) {
   return { kind: isSplat ? 'splat' : indices?.length ? 'mesh' : 'points', count: n, positions: pos, colors: col, indices: indices?.length ? indices : null, sizes, alphas, faces: indices?.length ? indices.length / 3 : 0 };
 }
 
+// An .obj mesh, with a colour on each vertex when the file has one ("v x y z r g b", colours 0 to 1).
+export function parseObj(buf) {
+  const text = new TextDecoder().decode(buf), pos = [], col = [], tris = []; let hasCol = false, p = 0;
+  while (p < text.length) { let e = text.indexOf('\n', p); if (e < 0) e = text.length; const c0 = text.charCodeAt(p), c1 = text.charCodeAt(p + 1);
+    if (c0 === 118 && (c1 === 32 || c1 === 9)) { const t = text.slice(p + 2, e).trim().split(/\s+/); pos.push(+t[0] || 0, +t[1] || 0, +t[2] || 0);
+      if (t.length >= 6) { hasCol = true; col.push(byte(t[3] * 255), byte(t[4] * 255), byte(t[5] * 255)); } else col.push(185, 190, 200); }
+    else if (c0 === 102 && (c1 === 32 || c1 === 9)) { const n = pos.length / 3, idx = text.slice(p + 2, e).trim().split(/\s+/).map(t => { const v = parseInt(t, 10); return v < 0 ? n + v : v - 1; });
+      if (idx.every(v => v >= 0 && v < n)) for (let k = 1; k + 1 < idx.length; k++) tris.push(idx[0], idx[k], idx[k + 1]); }
+    p = e + 1; }
+  if (!pos.length) throw new Error('this .obj has no points in it');
+  const indices = tris.length ? new Uint32Array(tris) : null;
+  return { kind: indices ? 'mesh' : 'points', count: pos.length / 3, positions: new Float32Array(pos), colors: hasCol ? new Uint8Array(col) : null, indices, sizes: null, alphas: null, faces: tris.length / 3 };
+}
+export const parseModel = (name, buf) => /\.obj$/i.test(name || '') ? parseObj(buf) : parsePly(buf);
+
 // The middle of a model and how far it reaches, ignoring the stray far-away points every scan has.
 export function bounds(positions, keep = 0.96) {
   const n = positions.length / 3, step = Math.max(1, Math.floor(n / 20000)), xs = [], ys = [], zs = [];
