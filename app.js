@@ -12,7 +12,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 const once = (t, ev, ms = 8000) => new Promise((res, rej) => { const to = setTimeout(() => { t.removeEventListener(ev, ok); rej(new Error(ev + ' timed out')); }, ms); const ok = e => { clearTimeout(to); res(e); }; t.addEventListener(ev, ok, { once: true }); });
 
 const app = connect({ id: 'scan', name: 'Scan Studio', version: C.VERSION, persists: true,
-  accepts: ['mp4', 'mov', 'webm', 'jpg', 'jpeg', 'png'], produces: ['pack'],
+  accepts: ['mp4', 'mov', 'webm', 'jpg', 'jpeg', 'png', 'ply'], produces: ['pack'],
   functions: [{ id: 'stills', name: 'Pick stills from a video', in: ['video'], out: ['pack'] }, { id: 'job', name: 'Make a scan job', in: ['images'], out: ['pack'] }] });
 const inClaude = !!window.claude || window.parent !== window;
 
@@ -76,7 +76,7 @@ app.onProject(p => { if (p?.name && !S.setup.name) { S.setup.name = p.name; $('#
 // ---------- tabs ----------------------------------------------------------------------------------------------------
 function go(tab) {
   S.tab = tab; $$('#nav button').forEach(b => b.classList.toggle('on', b.dataset.tab === tab)); $$('main > section').forEach(s => s.classList.toggle('on', s.id === 't-' + tab));
-  if (tab === 'setup') renderSetup(); if (tab === 'stills') renderStills(); if (tab === 'colours') renderColours(); if (tab === 'send') renderSend(); if (tab !== 'capture') liveStop();
+  if (tab === 'setup') renderSetup(); if (tab === 'stills') renderStills(); if (tab === 'colours') renderColours(); if (tab === 'send') renderSend(); if (tab !== 'capture') liveStop(); if (tab === 'view') viewOpen(); else viewer?.pause();
   persist(); window.scrollTo(0, 0);
 }
 $$('#nav button').forEach(b => b.onclick = () => go(b.dataset.tab)); $$('[data-go]').forEach(b => b.onclick = () => go(b.dataset.go));
@@ -99,7 +99,7 @@ const capInfo = (t, cls = '') => { const e = $('#capInfo'); e.textContent = t; e
 $('#pickVideo').onclick = () => $('#fVideo').click(); $('#pickVideoLib').onclick = () => $('#fVideoLib').click(); $('#pickPhotos').onclick = () => $('#fPhotos').click();
 for (const id of ['fVideo', 'fVideoLib']) $('#' + id).onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) importVideo(f); };
 $('#fPhotos').onchange = e => { const fs = [...e.target.files]; e.target.value = ''; if (fs.length) importPhotos(fs); };
-app.onReceive(part => { const f = part.file; if (!f) return; go('capture'); setMode('import'); if (/^video\//.test(f.type) || /\.(mp4|mov|webm|m4v)$/i.test(f.name)) importVideo(f); else importPhotos([f]); });
+app.onReceive(part => { const f = part.file; if (!f) return; if (/\.ply$/i.test(f.name)) { go('view'); openModels([f]); return; } go('capture'); setMode('import'); if (/^video\//.test(f.type) || /\.(mp4|mov|webm|m4v)$/i.test(f.name)) importVideo(f); else importPhotos([f]); });
 let busy = false;
 async function seek(v, t) { if (Math.abs(v.currentTime - t) < 1e-4) return; const p = once(v, 'seeked', 6000); v.currentTime = t; await p; }
 
@@ -305,6 +305,31 @@ $('#saveJob').onclick = async () => {
   } finally { busy = false; $('#saveJob').disabled = false; }
 };
 
+// ---------- view: the results of a processed scan -------------------------------------------------------------------------
+let viewer = null, viewLoading = null;
+const KINDS = { mesh: 'Mesh', points: 'Point cloud', splat: 'Splat' }, num = n => n.toLocaleString('en-GB');
+const vinfo = (t, cls = '') => { const e = $('#viewInfo'); e.textContent = t; e.className = 'hint ' + cls; };
+async function viewOpen() {
+  if (viewer) { viewer.resume(); return viewer; }
+  viewLoading ||= import('./viewer.js').then(m => { viewer = m.createViewer($('#viewCv')); if (S.tab !== 'view') viewer.pause(); return viewer; })
+    .catch(e => { viewLoading = null; vinfo(`The 3D view could not start here (${e.message || e}).`, 'warn'); return null; });
+  return viewLoading;
+}
+function renderLayers() {
+  const Ls = viewer?.layers || []; $('#viewEmpty').hidden = Ls.length > 0;
+  $('#layers').replaceChildren(...Ls.map(L => { const show = el('button', { type: 'button' }, [L.object.visible ? 'Hide' : 'Show']), close = el('button', { type: 'button', ariaLabel: 'Close ' + L.name }, ['Close']);
+    show.classList.toggle('on', L.object.visible); show.onclick = () => { viewer.show(L.id, !L.object.visible); renderLayers(); }; close.onclick = () => { viewer.remove(L.id); renderLayers(); };
+    return el('div', { className: 'layer' }, [el('div', {}, [el('b', {}, [L.name]), el('small', {}, [`${KINDS[L.kind]}: ${L.kind === 'mesh' ? num(L.faces) + ' faces' : L.kind === 'splat' ? num(L.count) + ' splats' : num(L.count) + ' points'}, ${kb(L.bytes)}`])]), el('div', { className: 'sp' }), show, close]); }));
+}
+async function openModels(files) {
+  const v = await viewOpen(); if (!v) return; let bad = 0, last = '';
+  for (const f of files) { vinfo(`Opening ${f.name} (${kb(f.size)})…`); await sleep(30);
+    try { await v.add(f); } catch (e) { bad++; last = `${f.name}: ${e.message || e}`; } renderLayers(); }
+  vinfo(bad ? `Could not open ${last}` : files.length > 1 ? 'Opened. Results of the same scan overlap, so one is shown at a time: use Show and Hide.' : '', bad ? 'warn' : '');
+}
+$('#openModel').onclick = () => $('#fModel').click(); $('#fModel').onchange = e => { const fs = [...e.target.files]; e.target.value = ''; if (fs.length) openModels(fs); };
+$('#viewFit').onclick = () => viewer?.fit(); $('#viewTurn').onclick = () => viewer?.turn(); $('#viewClear').onclick = () => { viewer?.clear(); renderLayers(); vinfo(''); };
+
 // ---------- start ---------------------------------------------------------------------------------------------------
 (async () => {
   const ok = liveAllowed(); $('#liveNote').textContent = liveNoteText(ok); $('#liveGo').disabled = !ok; if (!ok && S.mode === 'live') S.mode = 'import';
@@ -313,4 +338,4 @@ $('#saveJob').onclick = async () => {
   go(S.tab === 'capture' || S.tab === 'setup' ? S.tab : stills.length ? S.tab : 'setup');
 })();
 // for tests
-window.scanStudio = { S, C, get stills() { return stills; }, go, importVideo, importPhotos };
+window.scanStudio = { S, C, get stills() { return stills; }, go, importVideo, importPhotos, openModels, get viewer() { return viewer; } };
