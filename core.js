@@ -38,7 +38,7 @@ export const MESH_FILES = {
   ply: { name: 'PLY', hint: 'colour on every vertex; opens in Rhino and in View' },
   obj: { name: 'OBJ with vertex colours', hint: 'v x y z r g b, the way the Vertex Colour Baker writes it' },
   stl: { name: 'STL', hint: 'shape only, for 3D printing' },
-  glb: { name: 'GLB', hint: 'one file with its colours; phones, web, Blender' },
+  glb: { name: 'GLB', hint: 'one file with its colours; web viewers, Blender' },
 };
 export const meshFiles = list => { const out = Object.keys(MESH_FILES).filter(k => (list || []).includes(k)); return out.length ? out : ['ply']; };
 export const OUTPUTS = { mesh: 'Photogrammetry mesh', splat: 'Gaussian splat', both: 'Both, from one camera solve' };
