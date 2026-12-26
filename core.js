@@ -4,7 +4,7 @@
 //   - reading the kind of capture: camera goes round the object, object turns in front of a still camera, or a space
 //   - colour keys: named colours picked before or after the scan, used to mask photos and to pre-split the result
 //   - presets, the scan job file, and a zip writer
-export const VERSION = '0.2.0';
+export const VERSION = '0.3.0';
 export const FORMAT = 'sass-scan/1';
 
 // ---------- presets -------------------------------------------------------------------------------------------------

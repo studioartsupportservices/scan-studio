@@ -242,6 +242,7 @@ function renderColours() { renderKeys(); showPick(); }
 // ---------- send ----------------------------------------------------------------------------------------------------
 const info = (t, cls = '') => { const e = $('#sendInfo'); e.textContent = t; e.className = 'hint ' + cls; };
 function renderSend() {
+  if (!busy) { ready = []; renderReady(); } $('#saveJob').textContent = inClaude ? 'Save scan job' : 'Pack scan';
   const live = stills.filter(s => !s.off), size = live.reduce((n, s) => n + s.blob.size, 0), p = plan(), keys = S.keys.filter(k => k.picks.length), d = C.DENSITY[S.setup.density];
   const rows = [['Scan', S.setup.name || 'Unnamed scan'], ['Subject', `${C.SUBJECTS[S.setup.subject].name}, ${C.SETTINGS[S.setup.setting].name.toLowerCase()}`], ['Capture', KIND[kind()]],
     ['Stills', `${live.length} (${kb(size)}), up to ${p.edge} px`], ['Make', `${C.OUTPUTS[S.setup.output]}, ${d.name.toLowerCase()} density`], ['Colour keys', keys.length ? keys.map(k => `${k.name} (${k.role === 'background' ? 'mask out' : 'split off'})`).join(', ') : 'none'],
@@ -259,15 +260,28 @@ async function maskPng(still, keys) {
   mkOut.width = bmp.width; mkOut.height = bmp.height; const o = mkOut.getContext('2d'); o.imageSmoothingEnabled = false; o.drawImage(mkCv, 0, 0, bmp.width, bmp.height); bmp.close?.();
   return new Uint8Array(await (await new Promise(r => mkOut.toBlob(r, 'image/png'))).arrayBuffer());
 }
-async function deliver(filename, data, part) {
-  if (inClaude) { await app.save({ filename, data, part }); return 'saved'; }
-  // on its own web address: the phone's share sheet (Files, Drive, AirDrop), or a normal download
-  const file = new File([data], filename, { type: 'application/zip' });
-  if (navigator.canShare?.({ files: [file] })) { try { await navigator.share({ files: [file], title: filename }); return 'shared'; } catch (e) { if (e.name === 'AbortError') { const er = new Error('cancelled'); er.code = 'declined'; throw er; } } }
-  const a = el('a', { href: URL.createObjectURL(file), download: filename }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 20000); return 'downloaded';
+// On its own web address the packed files wait in `ready` and go out on a second tap: phones only open the share sheet
+// (Google Drive, Files, AirDrop) straight from a tap, and packing takes too long to count as one.
+let ready = [];
+const asFile = r => new File([r.data], r.filename, { type: 'application/zip' });
+function download(file) { const a = el('a', { href: URL.createObjectURL(file), download: file.name }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); }
+function canShare(files) { try { return !!navigator.share && !!navigator.canShare?.({ files }); } catch (e) { return false; } }
+function renderReady() {
+  const box = $('#ready'); box.hidden = !ready.length; if (!ready.length) { box.replaceChildren(); return; }
+  const files = ready.map(asFile), together = canShare(files);
+  const share = async (list, b) => { b.disabled = true;
+    try { await navigator.share({ files: list }); info('Shared. If you chose the scans inbox in Google Drive, the computer takes it from there once the upload finishes.', 'ok'); }
+    catch (e) { info(e.name === 'AbortError' ? 'Not shared. The scan is still ready: tap Share again.' : `The share sheet did not open (${e.message || e}). Use Download instead.`, 'warn'); }
+    finally { b.disabled = false; } };
+  const btn = (text, fn, cls = '') => { const b = el('button', { type: 'button', className: cls }, [text]); b.onclick = () => fn(b); return b; };
+  const rows = [];
+  if (together) rows.push(btn(files.length > 1 ? `Share all ${files.length} parts` : 'Share scan', b => share(files, b), 'pri'));
+  else if (files.length > 1 && canShare([files[0]])) files.forEach((f, i) => rows.push(btn(`Share part ${i + 1} of ${files.length}`, b => share([f], b), 'pri')));
+  files.forEach((f, i) => rows.push(btn(files.length > 1 ? `Download part ${i + 1}` : 'Download', () => download(f))));
+  box.replaceChildren(...rows);
 }
 $('#saveJob').onclick = async () => {
-  const live = stills.filter(s => !s.off); if (!live.length || busy) return; busy = true; $('#saveJob').disabled = true;
+  const live = stills.filter(s => !s.off); if (!live.length || busy) return; busy = true; $('#saveJob').disabled = true; ready = []; renderReady(); const packed = [];
   try {
     const base = C.safe(S.setup.name || app.project?.name || 'scan'), id = base.replace(/ /g, '-').toLowerCase() + '-' + new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '');
     const backKeys = S.keys.filter(k => k.role === 'background' && k.picks.length).map(k => ({ ...k, picks: k.picks.map(q => ({ rgb: q.rgb })) }));
@@ -279,9 +293,11 @@ $('#saveJob').onclick = async () => {
       const files = [{ name: 'job.json', data: new TextEncoder().encode(JSON.stringify(job, null, 1)) }]; for (const i of groups[g]) { files.push({ name: names[i], data: new Uint8Array(await live[i].blob.arrayBuffer()) });
         if (backKeys.length) { files.push({ name: names[i].replace('images/', 'masks/') + '.png', data: await maskPng(live[i], backKeys) }); if (i % 4 === 0) { info(`Part ${g + 1} of ${groups.length}: masking still ${i + 1} of ${live.length}…`); await sleep(0); } } }
       const data = C.zip(files), filename = `${base} scan${groups.length > 1 ? ` part ${g + 1} of ${groups.length}` : ''}.zip`;
-      info(`${filename} (${kb(data.length)}) is ready${inClaude ? ': confirm the save prompt' : ''}.`);
-      await deliver(filename, data, { type: 'pack', units: 'mm', meta: { kind: 'scan', stills: groups[g].length, make: S.setup.output, part: g + 1, parts: groups.length } }); done++;
+      if (!inClaude) { packed.push({ filename, data }); done++; continue; }
+      info(`${filename} (${kb(data.length)}) is ready: confirm the save prompt.`);
+      await app.save({ filename, data, part: { type: 'pack', units: 'mm', meta: { kind: 'scan', stills: groups[g].length, make: S.setup.output, part: g + 1, parts: groups.length } } }); done++;
     }
+    if (!inClaude) { ready = packed; renderReady(); info(`Packed: ${live.length} stills, ${kb(packed.reduce((n, p) => n + p.data.length, 0))}. Now share it to the scans inbox in Google Drive.`, 'ok'); return; }
     info(`Saved ${done} file${done > 1 ? 's' : ''} with ${live.length} stills. Keep all parts together for processing.`, 'ok');
   } catch (e) {
     const why = { declined: 'The save was declined or timed out. Press Save scan job again.', rate_limited: 'A save prompt is already open: answer it first.', too_large: 'The file is too large for this destination: lower the density or leave out some stills.', unavailable: 'Saving is not available in this view.', host_unavailable: 'This view cannot save files: open Scan Studio in a browser.' }[e?.code];
