@@ -2,11 +2,14 @@
 // Loaded only when the View step is opened, so capturing stays light.
 import * as THREE from './lib/three.module.min.js';
 import { OrbitControls } from './lib/OrbitControls.js';
-import { parseModel, bounds, depthOrder } from './ply.js';
+import { parseModel, bounds, focus, depthOrder } from './ply.js';
 
 const SPLAT_VS = `
-attribute float size; attribute float alpha; varying vec4 vCol; uniform float uScale; uniform float uMax;
-void main() { vec4 mv = modelViewMatrix * vec4(position, 1.0); gl_Position = projectionMatrix * mv;
+attribute float size; attribute float alpha; varying vec4 vCol; uniform float uScale; uniform float uMax; uniform vec4 uKeep;
+void main() {
+  // object only: what is outside the ball, and blobs as wide as the room's fog, are put out of sight
+  if (uKeep.w > 0.0 && (distance(position, uKeep.xyz) > uKeep.w || size > 0.12 * uKeep.w)) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); gl_PointSize = 1.0; vCol = vec4(0.0); return; }
+  vec4 mv = modelViewMatrix * vec4(position, 1.0); gl_Position = projectionMatrix * mv;
   float px = 3.0 * size * uScale / max(1e-6, -mv.z);            // 3 sigma each side
   vCol = vec4(color, alpha * clamp(px / 1.5, 0.0, 1.0));           // blobs smaller than a pixel fade instead of sparkling
   gl_PointSize = clamp(px, 1.5, uMax); }`;
@@ -22,7 +25,10 @@ export function createViewer(canvas) {
   scene.add(new THREE.HemisphereLight(0xffffff, 0x555555, 2.2)); const sun = new THREE.DirectionalLight(0xffffff, 1.4); sun.position.set(1, 2, 3); camera.add(sun); scene.add(camera);
   const orbit = new OrbitControls(camera, canvas); orbit.enableDamping = true; orbit.dampingFactor = 0.12;
   const layers = [], maxPoint = (() => { const gl = renderer.getContext(), r = gl.getParameter(gl.ALIASED_POINT_SIZE_RANGE); return r ? r[1] : 64; })();
-  let dirty = true, turn = 0, raf = 0, lastSort = 0, sortDir = new THREE.Vector3(), alive = true;
+  let dirty = true, turn = 0, raf = 0, lastSort = 0, sortDir = new THREE.Vector3(), alive = true, objectOnly = true;
+  // the part of a layer to frame: the object when one was found and the room is being left out, else everything
+  const frameOf = (L) => objectOnly && L.focus ? L.focus : L.bounds;
+  const applyKeep = () => { for (const L of layers) if (L.kind === 'splat') L.object.material.uniforms.uKeep.value.set(...(objectOnly && L.focus ? [...L.focus.center, L.focus.radius] : [0, 0, 0, 0])); dirty = true; };
   // scans come out with the camera's axes (y down, z forward): start turned over, and let the person turn it further
   const applyTurn = () => { root.rotation.set(Math.PI + (turn % 4) * Math.PI / 2, 0, 0); root.updateMatrixWorld(true); dirty = true; };
   applyTurn();
@@ -42,8 +48,8 @@ export function createViewer(canvas) {
   }
   function fit() {
     const shown = layers.filter(L => L.object.visible); if (!shown.length) return;
-    let c = [0, 0, 0], r = 0; for (const L of shown) { c = c.map((v, i) => v + L.bounds.center[i] / shown.length); }
-    for (const L of shown) r = Math.max(r, L.bounds.radius + Math.hypot(...L.bounds.center.map((v, i) => v - c[i])));
+    let c = [0, 0, 0], r = 0; for (const L of shown) { c = c.map((v, i) => v + frameOf(L).center[i] / shown.length); }
+    for (const L of shown) r = Math.max(r, frameOf(L).radius + Math.hypot(...frameOf(L).center.map((v, i) => v - c[i])));
     const mid = new THREE.Vector3(...c).applyMatrix4(root.matrixWorld), dist = r / Math.sin(camera.fov * Math.PI / 360) * 1.2;
     orbit.target.copy(mid); camera.position.copy(mid).add(new THREE.Vector3(0.55, 0.35, 1).normalize().multiplyScalar(dist)); camera.near = dist / 500; camera.far = dist * 50; camera.updateProjectionMatrix(); orbit.update(); dirty = true;
   }
@@ -56,7 +62,7 @@ export function createViewer(canvas) {
     if (data.kind === 'points') return new THREE.Points(g, new THREE.PointsMaterial({ vertexColors: !!data.colors, color: data.colors ? 0xffffff : 0xb9bec8, size: 2, sizeAttenuation: false }));
     g.setAttribute('size', new THREE.BufferAttribute(data.sizes, 1)); g.setAttribute('alpha', new THREE.BufferAttribute(data.alphas, 1));
     const order = new Uint32Array(data.count); for (let i = 0; i < order.length; i++) order[i] = i; g.setIndex(new THREE.BufferAttribute(order, 1));
-    const o = new THREE.Points(g, new THREE.ShaderMaterial({ vertexShader: SPLAT_VS, fragmentShader: SPLAT_FS, vertexColors: true, transparent: true, depthWrite: false, depthTest: true, uniforms: { uScale: { value: 500 }, uMax: { value: maxPoint } } }));
+    const o = new THREE.Points(g, new THREE.ShaderMaterial({ vertexShader: SPLAT_VS, fragmentShader: SPLAT_FS, vertexColors: true, transparent: true, depthWrite: false, depthTest: true, uniforms: { uScale: { value: 500 }, uMax: { value: maxPoint }, uKeep: { value: new THREE.Vector4(0, 0, 0, 0) } } }));
     o.frustumCulled = false; o.renderOrder = 2; return o;
   }
 
@@ -66,16 +72,20 @@ export function createViewer(canvas) {
     async add(file) {
       const data = parseModel(file.name, await file.arrayBuffer()), object = build(data);
       const L = { id: Math.random().toString(36).slice(2), name: file.name || 'model.ply', kind: data.kind, count: data.count, faces: data.faces, bytes: file.size, data, object, bounds: bounds(data.positions, data.kind === 'splat' ? 0.94 : 0.98) };
+      // a splat or a point cloud usually holds the room too: find the object in it. Only when that leaves a real part out, and keeps a real part in.
+      if (L.kind !== 'mesh') { const f = focus(data.positions); if (f && f.share > 0.15 && f.share < 0.9 && f.radius < L.bounds.radius) L.focus = { center: f.center, radius: Math.min(f.radius, L.bounds.radius), share: f.share }; }
       // a mesh and a splat of the same scan sit on top of each other: show the newest of the solid kinds, keep the rest a tap away
       if (L.kind !== 'points') for (const o of layers) if (o.kind !== 'points') o.object.visible = false;
       if (L.kind === 'points' && layers.some(o => o.object.visible)) object.visible = false;
-      root.add(object); layers.push(L); sortDir.set(0, 0, 0); if (layers.filter(o => o.object.visible).length <= 1 || L.object.visible) fit(); dirty = true; return L;
+      root.add(object); layers.push(L); applyKeep(); sortDir.set(0, 0, 0); if (layers.filter(o => o.object.visible).length <= 1 || L.object.visible) fit(); dirty = true; return L;
     },
     show(id, on) { const L = layers.find(l => l.id === id); if (L) { L.object.visible = on; sortDir.set(0, 0, 0); dirty = true; } },
     remove(id) { const i = layers.findIndex(l => l.id === id); if (i < 0) return; const L = layers[i]; root.remove(L.object); L.object.geometry.dispose(); L.object.material.dispose(); layers.splice(i, 1); dirty = true; },
     clear() { for (const L of [...layers]) api.remove(L.id); },
     fit, turn() { turn++; applyTurn(); sortDir.set(0, 0, 0); fit(); },
     redraw() { dirty = true; },
+    // object only (the start): frame the object and hide the room in splats. Off: everything in the file.
+    objectOnly(on) { if (on !== undefined) { objectOnly = !!on; applyKeep(); fit(); } return objectOnly; },
     pause() { alive = false; cancelAnimationFrame(raf); }, resume() { if (!alive) { alive = true; dirty = true; frame(); } },
     // for tests: draw now and say how much of the picture is not background
     coverage() { size(); orbit.update(); sortSplats(true); renderer.render(scene, camera); const gl = renderer.getContext(), w = gl.drawingBufferWidth, h = gl.drawingBufferHeight, px = new Uint8Array(w * h * 4); gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);

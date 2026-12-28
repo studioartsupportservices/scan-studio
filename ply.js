@@ -84,7 +84,37 @@ export function parseObj(buf) {
   const indices = tris.length ? new Uint32Array(tris) : null;
   return { kind: indices ? 'mesh' : 'points', count: pos.length / 3, positions: new Float32Array(pos), colors: hasCol ? new Uint8Array(col) : null, indices, sizes: null, alphas: null, faces: tris.length / 3 };
 }
-export const parseModel = (name, buf) => /\.obj$/i.test(name || '') ? parseObj(buf) : parsePly(buf);
+// An .stl mesh (binary or text): shape only. Each face brings its own three corners.
+export function parseStl(buf) {
+  const dv = new DataView(buf), n = buf.byteLength >= 84 ? dv.getUint32(80, true) : 0; let pos;
+  if (n > 0 && 84 + n * 50 === buf.byteLength) { pos = new Float32Array(n * 9); for (let i = 0; i < n; i++) for (let k = 0; k < 9; k++) pos[i * 9 + k] = dv.getFloat32(84 + i * 50 + 12 + k * 4, true); }
+  else { const v = []; for (const m of new TextDecoder().decode(buf).matchAll(/vertex\s+(\S+)\s+(\S+)\s+(\S+)/g)) v.push(+m[1], +m[2], +m[3]); pos = new Float32Array(v.length - v.length % 9); pos.set(v.slice(0, pos.length)); }
+  if (!pos.length) throw new Error('this .stl has no faces in it');
+  const indices = new Uint32Array(pos.length / 3); for (let i = 0; i < indices.length; i++) indices[i] = i;
+  return { kind: 'mesh', count: pos.length / 3, positions: pos, colors: null, indices, sizes: null, alphas: null, faces: pos.length / 9 };
+}
+
+// A .glb (binary glTF 2.0): every mesh in it, with the colours on its vertices. Positions are taken as written, without the scene's moves.
+export function parseGlb(buf) {
+  const dv = new DataView(buf); if (buf.byteLength < 20 || dv.getUint32(0, true) !== 0x46546c67) throw new Error('this is not a .glb file');
+  let o = 12, doc = null, bin = null;
+  while (o + 8 <= buf.byteLength) { const len = dv.getUint32(o, true), type = dv.getUint32(o + 4, true); if (o + 8 + len > buf.byteLength) throw new Error('this .glb is cut short: it may not have finished downloading');
+    if (type === 0x4e4f534a) doc = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, o + 8, len))); else if (type === 0x004e4942 && !bin) bin = o + 8; o += 8 + len + (len % 4 ? 4 - len % 4 : 0); }
+  if (!doc || bin == null) throw new Error('this .glb keeps its data in other files, which is not supported');
+  const COMP = { 5120: [1, 'getInt8'], 5121: [1, 'getUint8'], 5122: [2, 'getInt16'], 5123: [2, 'getUint16'], 5125: [4, 'getUint32'], 5126: [4, 'getFloat32'] }, WIDTH = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4 };
+  const read = i => { const a = doc.accessors?.[i], bv = doc.bufferViews?.[a?.bufferView]; if (!a || !bv || bv.buffer) throw new Error('this .glb has data that cannot be read here');
+    const [sz, get] = COMP[a.componentType], w = WIDTH[a.type], stride = bv.byteStride || sz * w, base = bin + (bv.byteOffset || 0) + (a.byteOffset || 0), out = new Float64Array(a.count * w);
+    const norm = a.normalized ? ({ 5121: 255, 5123: 65535, 5120: 127, 5122: 32767 })[a.componentType] : 0;
+    for (let k = 0; k < a.count; k++) for (let c = 0; c < w; c++) { const v = dv[get](base + k * stride + c * sz, true); out[k * w + c] = norm ? v / norm : v; } return { data: out, w, count: a.count }; };
+  const pos = [], col = [], tris = []; let hasCol = false;
+  for (const m of doc.meshes || []) for (const pr of m.primitives || []) { if ((pr.mode ?? 4) !== 4 || pr.attributes?.POSITION == null) continue;
+    const P = read(pr.attributes.POSITION), base = pos.length / 3, C = pr.attributes.COLOR_0 != null ? read(pr.attributes.COLOR_0) : null; if (C) hasCol = true;
+    for (let k = 0; k < P.count; k++) { pos.push(P.data[k * 3], P.data[k * 3 + 1], P.data[k * 3 + 2]); if (C) col.push(byte(C.data[k * C.w] * 255), byte(C.data[k * C.w + 1] * 255), byte(C.data[k * C.w + 2] * 255)); else col.push(185, 190, 200); }
+    if (pr.indices != null) { const I = read(pr.indices); for (let k = 0; k + 2 < I.count; k += 3) tris.push(base + I.data[k], base + I.data[k + 1], base + I.data[k + 2]); } else for (let k = 0; k + 2 < P.count; k += 3) tris.push(base + k, base + k + 1, base + k + 2); }
+  if (!tris.length) throw new Error('this .glb has no mesh in it');
+  return { kind: 'mesh', count: pos.length / 3, positions: new Float32Array(pos), colors: hasCol ? new Uint8Array(col) : null, indices: new Uint32Array(tris), sizes: null, alphas: null, faces: tris.length / 3 };
+}
+export const parseModel = (name, buf) => { const e = (/\.([a-z0-9]+)$/i.exec(name || '') || [])[1]?.toLowerCase(); return e === 'obj' ? parseObj(buf) : e === 'stl' ? parseStl(buf) : e === 'glb' ? parseGlb(buf) : parsePly(buf); };
 
 // The middle of a model and how far it reaches, ignoring the stray far-away points every scan has.
 export function bounds(positions, keep = 0.96) {
@@ -94,6 +124,22 @@ export function bounds(positions, keep = 0.96) {
   const cut = (a) => { a.sort((p, q) => p - q); const lo = a[Math.floor(a.length * (1 - keep) / 2)], hi = a[Math.min(a.length - 1, Math.ceil(a.length * (1 + keep) / 2) - 1)]; return [lo, hi]; };
   const [x0, x1] = cut(xs), [y0, y1] = cut(ys), [z0, z1] = cut(zs);
   return { center: [(x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2], radius: Math.max(1e-6, Math.hypot(x1 - x0, y1 - y0, z1 - z0) / 2) };
+}
+
+// Where the object is in a cloud of points or splats that also holds the room around it: the densest place.
+// Starts at the middle point and closes in on what is near it. share: how much of the cloud lies inside the result.
+export function focus(positions) {
+  const n = positions.length / 3, step = Math.max(1, Math.floor(n / 20000)); let set = [];
+  for (let i = 0; i < n; i += step) { const x = positions[i * 3], y = positions[i * 3 + 1], z = positions[i * 3 + 2]; if (isFinite(x) && isFinite(y) && isFinite(z)) set.push([x, y, z]); }
+  if (set.length < 8) return null;
+  const all = set, mid = (a, k) => { const v = a.map(p => p[k]).sort((p, q) => p - q); return v[v.length >> 1]; }, far = (p, c) => Math.hypot(p[0] - c[0], p[1] - c[1], p[2] - c[2]);
+  let c = [mid(set, 0), mid(set, 1), mid(set, 2)], r = 0;
+  for (let k = 0; k < 4; k++) {
+    const d = set.map(p => far(p, c)).sort((p, q) => p - q); r = d[d.length >> 1]; if (!(r > 0)) return null;
+    const near = set.filter(p => far(p, c) <= 1.5 * r); if (near.length < 8) break; set = near; c = [mid(set, 0), mid(set, 1), mid(set, 2)];
+  }
+  const d = set.map(p => far(p, c)).sort((p, q) => p - q), radius = 2.5 * d[d.length >> 1];
+  return { center: c, radius, share: all.filter(p => far(p, c) <= radius).length / all.length };
 }
 
 // Order to draw see-through blobs in: farthest first along the view direction. A counting sort, quick enough to redo as the view turns.

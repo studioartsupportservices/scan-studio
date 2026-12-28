@@ -12,7 +12,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 const once = (t, ev, ms = 8000) => new Promise((res, rej) => { const to = setTimeout(() => { t.removeEventListener(ev, ok); rej(new Error(ev + ' timed out')); }, ms); const ok = e => { clearTimeout(to); res(e); }; t.addEventListener(ev, ok, { once: true }); });
 
 const app = connect({ id: 'scan', name: 'Scan Studio', version: C.VERSION, persists: true,
-  accepts: ['mp4', 'mov', 'webm', 'jpg', 'jpeg', 'png', 'ply', 'obj'], produces: ['pack'],
+  accepts: ['mp4', 'mov', 'webm', 'jpg', 'jpeg', 'png', 'ply', 'obj', 'stl', 'glb'], produces: ['pack'],
   functions: [{ id: 'stills', name: 'Pick stills from a video', in: ['video'], out: ['pack'] }, { id: 'job', name: 'Make a scan job', in: ['images'], out: ['pack'] }] });
 const inClaude = !!window.claude || window.parent !== window;
 
@@ -103,7 +103,7 @@ const capInfo = (t, cls = '') => { const e = $('#capInfo'); e.textContent = t; e
 $('#pickVideo').onclick = () => $('#fVideo').click(); $('#pickVideoLib').onclick = () => $('#fVideoLib').click(); $('#pickPhotos').onclick = () => $('#fPhotos').click();
 for (const id of ['fVideo', 'fVideoLib']) $('#' + id).onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) importVideo(f); };
 $('#fPhotos').onchange = e => { const fs = [...e.target.files]; e.target.value = ''; if (fs.length) importPhotos(fs); };
-app.onReceive(part => { const f = part.file; if (!f) return; if (/\.(ply|obj)$/i.test(f.name)) { go('view'); openModels([f]); return; } go('capture'); setMode('import'); if (/^video\//.test(f.type) || /\.(mp4|mov|webm|m4v)$/i.test(f.name)) importVideo(f); else importPhotos([f]); });
+app.onReceive(part => { const f = part.file; if (!f) return; if (/\.(ply|obj|stl|glb)$/i.test(f.name)) { go('view'); openModels([f]); return; } go('capture'); setMode('import'); if (/^video\//.test(f.type) || /\.(mp4|mov|webm|m4v)$/i.test(f.name)) importVideo(f); else importPhotos([f]); });
 let busy = false;
 async function seek(v, t) { if (Math.abs(v.currentTime - t) < 1e-4) return; const p = once(v, 'seeked', 6000); v.currentTime = t; await p; }
 
@@ -321,9 +321,10 @@ async function viewOpen() {
 }
 function renderLayers() {
   const Ls = viewer?.layers || []; $('#viewEmpty').hidden = Ls.length > 0;
+  $('#viewRoom').hidden = !Ls.some(L => L.focus); $('#viewRoom').textContent = viewer?.objectOnly() ? 'Show the room' : 'Object only';
   $('#layers').replaceChildren(...Ls.map(L => { const show = el('button', { type: 'button' }, [L.object.visible ? 'Hide' : 'Show']), close = el('button', { type: 'button', ariaLabel: 'Close ' + L.name }, ['Close']);
     show.classList.toggle('on', L.object.visible); show.onclick = () => { viewer.show(L.id, !L.object.visible); renderLayers(); }; close.onclick = () => { viewer.remove(L.id); renderLayers(); };
-    return el('div', { className: 'layer' }, [el('div', {}, [el('b', {}, [L.name]), el('small', {}, [`${KINDS[L.kind]}: ${L.kind === 'mesh' ? num(L.faces) + ' faces' : L.kind === 'splat' ? num(L.count) + ' splats' : num(L.count) + ' points'}, ${kb(L.bytes)}`])]), el('div', { className: 'sp' }), show, close]); }));
+    return el('div', { className: 'layer' }, [el('div', {}, [el('b', {}, [L.name]), el('small', {}, [`${KINDS[L.kind]}: ${L.kind === 'mesh' ? num(L.faces) + ' faces' : L.kind === 'splat' ? num(L.count) + ' splats' : num(L.count) + ' points'}, ${kb(L.bytes)}${L.focus && viewer.objectOnly() ? ', room left out' : ''}`])]), el('div', { className: 'sp' }), show, close]); }));
 }
 async function openModels(files) {
   const v = await viewOpen(); if (!v) return; let bad = 0, last = '';
@@ -332,6 +333,7 @@ async function openModels(files) {
   vinfo(bad ? `Could not open ${last}` : files.length > 1 ? 'Opened. Results of the same scan overlap, so one is shown at a time: use Show and Hide.' : '', bad ? 'warn' : '');
 }
 $('#openModel').onclick = () => $('#fModel').click(); $('#fModel').onchange = e => { const fs = [...e.target.files]; e.target.value = ''; if (fs.length) openModels(fs); };
+$('#viewRoom').onclick = () => { viewer?.objectOnly(!viewer.objectOnly()); renderLayers(); };
 $('#viewFit').onclick = () => viewer?.fit(); $('#viewTurn').onclick = () => viewer?.turn(); $('#viewClear').onclick = () => { viewer?.clear(); renderLayers(); vinfo(''); };
 
 // ---------- start ---------------------------------------------------------------------------------------------------

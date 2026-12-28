@@ -134,9 +134,9 @@ progress{width:100%;height:10px;accent-color:var(--acc)}
 </section>
 
 <section id="t-view">
-  <div class="row"><button id="openModel" class="pri">Open scan results</button><button id="viewFit">Reset view</button><button id="viewTurn">Turn over</button><div class="sp"></div><button id="viewClear">Close all</button></div>
-  <input type="file" id="fModel" accept=".ply,.obj,application/octet-stream" multiple hidden>
-  <div id="viewStage"><canvas id="viewCv"></canvas><div id="viewEmpty">Open the files of a processed scan: the mesh (.ply or .obj), the points or the splat.</div></div>
+  <div class="row"><button id="openModel" class="pri">Open scan results</button><button id="viewFit">Reset view</button><button id="viewTurn">Turn over</button><button id="viewRoom" hidden>Show the room</button><div class="sp"></div><button id="viewClear">Close all</button></div>
+  <input type="file" id="fModel" accept=".ply,.obj,.stl,.glb,application/octet-stream,model/gltf-binary,model/stl" multiple hidden>
+  <div id="viewStage"><canvas id="viewCv"></canvas><div id="viewEmpty">Open the files of a processed scan: the mesh (.ply, .obj, .stl or .glb), the points or the splat.</div></div>
   <p class="hint" id="viewInfo"></p>
   <div id="layers"></div>
   <p class="hint">Processed scans are in Google Drive under StudioSuite, scans, results, one folder per scan. On a phone, tap Open scan results, then Browse, then Google Drive. Drag with one finger to turn, two fingers to zoom and move. The splat is shown as a quick preview with round blobs; it is softer than a full splat viewer.</p>
